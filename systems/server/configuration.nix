@@ -491,6 +491,10 @@ in
   virtualisation.libvirtd.allowedBridges = [ "br0" ];
   virtualisation.libvirtd.onShutdown = "shutdown";
   virtualisation.libvirtd.onBoot = "ignore";
+  # The libvirtd module puts cloud-hypervisor on virtchd's PATH unconditionally,
+  # and cloud-hypervisor-53.1 is marked insecure (GHSA-v7p5-939x-236r). VMs here
+  # run on QEMU, so drop it rather than permitting the insecure package.
+  systemd.services.virtchd.path = lib.mkForce [ ];
 
   virtualisation.docker.enable = true;
   virtualisation.docker.enableOnBoot = false;
