@@ -145,6 +145,8 @@ in
     package = pkgsUnstable.claude-code;
     name = "homelab";
     agentsDir = "/data/data/claude/agents";
+    # Its own dataset, outside data/data, which sanoid snapshots
+    tmpDir = "/data/claude-tmp";
     capacity = 50;
     defaultOwner = "chrisnharvey";
     gitName = config.home-manager.users.chris.programs.git.settings.user.name;
