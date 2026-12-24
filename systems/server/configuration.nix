@@ -148,6 +148,7 @@ in
     # Its own dataset, outside data/data, which sanoid snapshots
     tmpDir = "/data/claude-tmp";
     capacity = 50;
+    permissionMode = "auto";
     defaultOwner = "chrisnharvey";
     gitName = config.home-manager.users.chris.programs.git.settings.user.name;
     gitEmail = config.home-manager.users.chris.programs.git.settings.user.email;
