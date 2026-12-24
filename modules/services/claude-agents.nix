@@ -345,6 +345,9 @@ let
 
       Don't try `apt`, `sudo`, `npm install -g`, `pip install --user` or
       `curl | sh` installers.
+
+      Put temporary files in `$TMPDIR` (`mktemp` does), not in `/tmp`, which
+      has little space.
     ''
     + lib.optionalString (cfg.gitName != null) ''
 
@@ -436,6 +439,7 @@ let
     ReadWritePaths = [
       home
       agentsDir
+      cfg.tmpDir
     ];
     ProtectHome = true;
     ProtectProc = "invisible";
@@ -484,6 +488,22 @@ in
         `archive/` folder for work saved by the cleanup. Missing parent
         directories are created owned by root. The claude user must have
         trusted this folder once interactively (see docs/Claude Agents.md).
+      '';
+    };
+
+    tmpDir = lib.mkOption {
+      type = lib.types.pathWith {
+        inStore = false;
+        absolute = true;
+      };
+      default = "${home}/tmp";
+      example = "/srv/claude/tmp";
+      description = ''
+        Directory for temporary files of the agent host and its sessions, used
+        instead of /tmp. Files unused for 3 days are deleted. Best kept on a
+        filesystem that isn't snapshotted, or deleted files keep using space.
+        Keep the path short: Unix sockets created in it are limited to about
+        100 characters.
       '';
     };
 
@@ -595,6 +615,7 @@ in
       # No age: claude-agents-cleanup removes inactive sessions as a whole
       "d ${sessionsDir} 0750 claude claude -"
       "d ${archiveDir} 0750 claude claude 90d"
+      "d ${cfg.tmpDir} 0700 claude claude 3d"
       "L+ ${agentsDir}/CLAUDE.md - - - - ${agentsClaudeMd}"
     ];
 
@@ -607,7 +628,10 @@ in
       wantedBy = [ "multi-user.target" ];
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
-      unitConfig.RequiresMountsFor = [ agentsDir ];
+      unitConfig.RequiresMountsFor = [
+        agentsDir
+        cfg.tmpDir
+      ];
 
       # Don't kill running agent sessions on nixos-rebuild switch
       restartIfChanged = false;
@@ -620,6 +644,9 @@ in
       environment = {
         HOME = home;
         DISABLE_AUTOUPDATER = "1";
+        # For the commands sessions run, and for Claude Code's own temp files
+        TMPDIR = cfg.tmpDir;
+        CLAUDE_CODE_TMPDIR = cfg.tmpDir;
         # Services don't get the login NIX_PATH; without it `nix-shell -p`
         # can't find <nixpkgs>.
         NIX_PATH = lib.concatStringsSep ":" config.nix.nixPath;

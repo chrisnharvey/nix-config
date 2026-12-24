@@ -54,12 +54,13 @@ checkout <default>  →  branch claude/<slug>  →  commit  →  (when asked) pu
 
 | Piece | Where | Notes |
 |---|---|---|
-| Service | `systemd.services.claude-agents`, in `claude-agents.slice` | `restartIfChanged = false`, so a rebuild doesn't kill running agents. `Restart=always`. Sandboxed, only `/var/lib/claude` and `agentsDir` are writable (see [Sandboxing](#sandboxing)); no local network (see [Network](#network)). |
+| Service | `systemd.services.claude-agents`, in `claude-agents.slice` | `restartIfChanged = false`, so a rebuild doesn't kill running agents. `Restart=always`. Sandboxed, only `/var/lib/claude`, `agentsDir` and `tmpDir` are writable (see [Sandboxing](#sandboxing)); no local network (see [Network](#network)). |
 | User | `claude`, home `/var/lib/claude` | System user. Holds the Claude login, gh token and signing key. |
 | Settings | `--settings /nix/store/…-claude-agents-settings.json` | `WorktreeCreate` hook + `permissions.allow` for `git`, `gh pr create`, `gh pr view`, `nix-shell`, `nix shell`, `nix develop`, `nix search`. Only for this service and its sessions, not for anyone else using Claude Code on the host. |
 | Agent instructions | `<agentsDir>/CLAUDE.md` | Symlink into the Nix store (tmpfiles `L+`). The workflow sessions follow. |
 | Scratch folders | `<agentsDir>/sessions/` | Removed as a whole by `claude-agents-cleanup.timer` after 14 days without changes (see [Session cleanup](#session-cleanup)). There is deliberately no `WorktreeRemove` hook. |
 | Saved work | `<agentsDir>/archive/` | Git bundles of unpushed work from removed folders. Deleted by `systemd-tmpfiles` after 90 days. |
+| Temp files | `<tmpDir>` | `TMPDIR` and `CLAUDE_CODE_TMPDIR` of the service. Files unused for 3 days are deleted by `systemd-tmpfiles`. See [Temporary files](#temporary-files). |
 | Signing key | `/var/lib/claude/.ssh/signing_key` | ed25519, generated on first service start (`ExecStartPre`), never in the Nix store. |
 
 ### The WorktreeCreate hook
@@ -139,8 +140,8 @@ about it.
 
 ### Sandboxing
 
-The service and the cleanup job run with `ProtectSystem=strict` (only `/var/lib/claude` and
-`agentsDir` are writable, and for the cleanup job only `agentsDir`), `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateIPC`, `ProtectProc=invisible` (other users'
+The service and the cleanup job run with `ProtectSystem=strict` (only `/var/lib/claude`,
+`agentsDir` and `tmpDir` are writable, and for the cleanup job only `agentsDir`), `ProtectHome`, `PrivateTmp`, `PrivateDevices`, `PrivateIPC`, `ProtectProc=invisible` (other users'
 processes are hidden), `ProtectKernelTunables`, `ProtectKernelModules`, `ProtectKernelLogs`,
 `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `NoNewPrivileges`, an empty capability
 bounding set, `RestrictSUIDSGID`, `RestrictRealtime`, `LockPersonality`,
@@ -208,6 +209,7 @@ All under `services.claude-agents`:
 | `package` | `pkgs.claude-code` | See [Updating Claude Code](#updating-claude-code). |
 | `name` | `networking.hostName` | Name shown in claude.ai/code. |
 | `agentsDir` | `"/var/lib/claude/agents"` | Working directory: holds `CLAUDE.md`, `sessions/` and `archive/`. See [Moving the agents directory](#moving-the-agents-directory). |
+| `tmpDir` | `"/var/lib/claude/tmp"` | Directory for temporary files, used instead of `/tmp`. See [Temporary files](#temporary-files). |
 | `capacity` | `6` | Max concurrent sessions, **including** the pre-created one (see [Known limitations](#known-limitations)). |
 | `permissionMode` | `"acceptEdits"` | Permission mode for spawned sessions. |
 | `defaultOwner` | `null` | GitHub owner assumed when the prompt doesn't name one. |
@@ -352,6 +354,21 @@ After changing it:
 Neither the cleanup job nor `systemd-tmpfiles` looks at the old directory any more. Push or move
 anything you want to keep out of its `sessions/` and `archive/` folders, then delete it.
 
+### Temporary files
+
+Sessions and Claude Code itself write temporary files to `tmpDir`. The service's `/tmp` is private
+but on the host's root filesystem, so only programs that hardcode `/tmp` should end up there.
+
+Keep `tmpDir` off snapshotted filesystems, where deleted files keep using space until the snapshots
+expire. On the homelab server it's a ZFS dataset of its own. Create it before the first
+`nixos-rebuild switch` that uses it, which then sets its owner and mode:
+
+```bash
+sudo zfs create -o mountpoint=/data/claude-tmp -o quota=100G data/claude-tmp
+```
+
+After changing `tmpDir`, restart the service (ends running sessions).
+
 ## Troubleshooting
 
 | Symptom | Cause / fix |
@@ -365,6 +382,7 @@ anything you want to keep out of its `sessions/` and `archive/` folders, then de
 | Commits **Unverified** | Signing key not added on GitHub as a *Signing Key*, or the commit email isn't verified on your account. |
 | A session can't reach something on the LAN, or gets "Operation not permitted" connecting to a private address | Expected, see [Network](#network). |
 | Session doesn't start: `The settings file … has changed since Remote Control started` or `Settings file not found` | The server's `--settings` file was deleted or replaced, which the GC root should prevent. Restart the service. |
+| `No space left on device` or `Disk quota exceeded` for temporary files | `tmpDir` is full, or a program hardcodes `/tmp`. See [Temporary files](#temporary-files). |
 | `claude-agents-cleanup.service` failed | It couldn't save the unpushed work in a folder, so it kept it. `journalctl -u claude-agents-cleanup` names the folder. Rescue or delete it by hand. |
 | Push fails with credential errors after a nixpkgs update | Shouldn't happen with the env-based helper. If `~/.gitconfig` of `claude` has an old `/nix/store/.../gh` helper, it's ignored for github.com, but you can remove it. |
 
